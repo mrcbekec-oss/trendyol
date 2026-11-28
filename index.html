@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blind Box Mağaza</title>
+<style>
+:root{--bg:#fff7ec;--card:#fff;--ink:#2b2118;--mut:#7a6a58;--acc:#e8590c;--line:#f0dfc8}
+@media (prefers-color-scheme:dark){:root{--bg:#1b1510;--card:#261d16;--ink:#f6ead9;--mut:#b5a28b;--acc:#ff8a3d;--line:#3a2d22}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+header{text-align:center;padding:28px 16px 8px}
+h1{margin:0;font-size:2rem}
+header p{margin:6px 0 0;color:var(--mut)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:16px;max-width:900px;margin:20px auto;padding:0 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;text-align:center}
+.card h3{margin:8px 0 4px}
+.price{color:var(--acc);font-weight:700;margin-bottom:12px}
+.pimg{width:100%;height:230px;object-fit:cover;border-radius:12px;border:1px solid var(--line)}
+button{background:var(--acc);color:#fff;border:0;border-radius:10px;padding:10px 16px;font-size:1rem;cursor:pointer}
+button:disabled{opacity:.5}
+button.alt{background:transparent;color:var(--acc);border:1px solid var(--acc)}
+button.del{background:transparent;color:var(--mut);border:1px solid var(--line);margin-left:6px;padding:10px 12px}
+input{padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font-size:1rem;min-width:0}
+.bar{max-width:900px;margin:10px auto;padding:0 16px;display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.sell{max-width:900px;margin:14px auto;padding:14px 16px;background:var(--card);border:1px solid var(--line);border-radius:16px}
+.sell h2{margin:0 0 10px;font-size:1.1rem}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row input[type=text],.row input[type=number]{flex:1 1 140px}
+.row input[type=file]{flex:1 1 220px}
+#prev{display:none;width:70px;height:70px;object-fit:cover;border-radius:10px;border:1px solid var(--line)}
+.seller{color:var(--mut);font-size:.85rem;margin-bottom:6px}
+.panel{max-width:900px;margin:10px auto 30px;padding:0 16px}
+.panel h2{font-size:1.1rem}
+.order{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin-bottom:8px}
+.order small{color:var(--mut)}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;display:none;max-width:90%;text-align:center}
+</style>
+</head>
+<body>
+<header>
+  <h1>🛍️ Blind Box Mağaza</h1>
+  <p>Sadece eğlence için! Gerçek satış yok, para yok 😄</p>
+</header>
+<div class="bar"><input id="cid" placeholder="ID'ni yaz (örn. ahmet34)" maxlength="30"></div>
+
+<div class="sell">
+  <h2>📸 Sen de kendi ürününü sat!</h2>
+  <div class="row">
+    <input type="text" id="sname" placeholder="Ürün adı" maxlength="40">
+    <input type="number" id="sprice" placeholder="Fiyat (₺)" min="0" max="99999" inputmode="numeric">
+  </div>
+  <div class="row" style="margin-top:8px">
+    <input type="file" id="sfile" accept="image/*">
+    <img id="prev" alt="">
+    <button id="sbtn">Satışa koy</button>
+  </div>
+  <small style="color:var(--mut)">Önce yukarıya ID'ni yaz. Fotoğraf çekebilir ya da galeriden seçebilirsin.</small>
+</div>
+
+<div class="grid" id="grid"></div>
+
+<div class="bar"><input id="pin" type="password" inputmode="numeric" placeholder="Üretici kodu"><button class="alt" id="pbtn">Üretici girişi</button></div>
+<div class="panel" id="owner" hidden>
+  <h2>📬 Gelen siparişler</h2>
+  <div id="orders"><small>Henüz sipariş yok.</small></div>
+</div>
+<div id="toast"></div>
+
+<script>
+var PRODUCTS = [
+  {id:"p1", img:"img/bear.jpg", name:"Bear Blind Box", price:"₺100"},
+  {id:"p2", img:"img/numbers.jpg", name:"Numbers Blind Box", price:"₺50"}
+];
+var LISTINGS = [], pendingImg = "", PIN = "";
+var $ = function(i){ return document.getElementById(i); };
+
+function store(k, v){ try{ if(v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); }catch(e){} return null; }
+var KEYS = {}; try{ KEYS = JSON.parse(store("bb_keys") || "{}"); }catch(e){}
+$("cid").value = store("bb_cid") || "";
+$("cid").oninput = function(){ store("bb_cid", $("cid").value); };
+
+function toast(m){ var t = $("toast"); t.textContent = m; t.style.display = "block"; setTimeout(function(){ t.style.display = "none"; }, 3500); }
+
+async function api(path, method, body, headers){
+  var h = Object.assign({"Content-Type":"application/json"}, headers || {});
+  var r = await fetch(path, {method:method, headers:h, body: body ? JSON.stringify(body) : undefined});
+  var j = await r.json().catch(function(){ return {}; });
+  if(!r.ok) throw new Error(j.error || "Hata");
+  return j;
+}
+
+function render(){
+  var g = $("grid"); g.textContent = "";
+  PRODUCTS.concat(LISTINGS).forEach(function(p){
+    var c = document.createElement("div"); c.className = "card";
+    var e = document.createElement("img"); e.className = "pimg"; e.src = p.img; e.alt = p.name;
+    var h = document.createElement("h3"); h.textContent = p.name;
+    c.append(e, h);
+    if(p.seller){ var s = document.createElement("div"); s.className = "seller"; s.textContent = "Satıcı: " + p.seller; c.appendChild(s); }
+    var pr = document.createElement("div"); pr.className = "price"; pr.textContent = p.price;
+    var b = document.createElement("button"); b.textContent = "Satın al";
+    b.onclick = function(){ buy(p, b); };
+    c.append(pr, b);
+    if(KEYS[p.id]){
+      var d = document.createElement("button"); d.className = "del"; d.textContent = "Sil";
+      d.onclick = function(){ removeListing(p); };
+      c.appendChild(d);
+    }
+    g.appendChild(c);
+  });
+}
+
+async function buy(p, btn){
+  var cid = $("cid").value.trim();
+  if(!cid){ toast("Önce ID'ni yaz 🙂"); return; }
+  btn.disabled = true;
+  try{
+    await api("/api/order", "POST", {cid:cid, product:p.name + (p.seller ? " (satıcı: " + p.seller + ")" : ""), price:p.price});
+    toast("🎉 Siparişin alındı! (Şaka, gerçek değil 😄)");
+  }catch(e){ toast("Sipariş gönderilemedi: " + e.message); }
+  setTimeout(function(){ btn.disabled = false; }, 1500);
+}
+
+function isImg(u){ return typeof u === "string" && u.indexOf("data:image/jpeg;base64,") === 0; }
+
+async function loadListings(){
+  try{
+    var list = await api("/api/listings", "GET");
+    LISTINGS = list.filter(function(x){ return isImg(x.img); });
+    render();
+  }catch(e){}
+}
+
+function shrink(file){
+  return new Promise(function(res, rej){
+    var r = new FileReader();
+    r.onload = function(){
+      var im = new Image();
+      im.onload = function(){
+        var k = Math.min(1, 400 / Math.max(im.width, im.height));
+        var c = document.createElement("canvas");
+        c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+        c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
+        res(c.toDataURL("image/jpeg", 0.65));
+      };
+      im.onerror = rej; im.src = r.result;
+    };
+    r.onerror = rej; r.readAsDataURL(file);
+  });
+}
+
+$("sfile").onchange = async function(ev){
+  var f = ev.target.files[0]; if(!f) return;
+  try{ pendingImg = await shrink(f); $("prev").src = pendingImg; $("prev").style.display = "block"; }
+  catch(e){ toast("Fotoğraf okunamadı"); }
+};
+
+$("sbtn").onclick = async function(){
+  var cid = $("cid").value.trim(), name = $("sname").value.trim(), price = $("sprice").value;
+  if(!cid){ toast("Önce ID'ni yaz 🙂"); return; }
+  if(!name || price === ""){ toast("Ürün adı ve fiyatı yaz"); return; }
+  if(!pendingImg){ toast("Önce fotoğraf seç"); return; }
+  $("sbtn").disabled = true;
+  try{
+    var r = await api("/api/listings", "POST", {seller:cid, name:name, price:price, img:pendingImg});
+    KEYS[r.id] = r.key; store("bb_keys", JSON.stringify(KEYS));
+    toast("✅ Ürünün satışa çıktı!");
+    $("sname").value = ""; $("sprice").value = ""; $("sfile").value = ""; $("prev").style.display = "none"; pendingImg = "";
+    await loadListings();
+  }catch(e){ toast(e.message); }
+  $("sbtn").disabled = false;
+};
+
+async function removeListing(p){
+  try{ await api("/api/listings", "DELETE", {id:p.id, key:KEYS[p.id]}); delete KEYS[p.id]; store("bb_keys", JSON.stringify(KEYS)); await loadListings(); }
+  catch(e){ toast("Silinemedi"); }
+}
+
+var lastSeen = 0, timer = null;
+async function loadOrders(first){
+  try{
+    var rows = await api("/api/orders", "GET", null, {"x-pin": PIN});
+    var box = $("orders"); box.textContent = "";
+    if(!rows.length){ var s = document.createElement("small"); s.textContent = "Henüz sipariş yok."; box.appendChild(s); }
+    rows.forEach(function(x){
+      var o = document.createElement("div"); o.className = "order";
+      var t = document.createElement("div"); t.textContent = (x.cid || "?") + " → " + x.product + " — " + x.price;
+      var m = document.createElement("small"); m.textContent = new Date(x.at).toLocaleString("tr-TR");
+      o.append(t, m); box.appendChild(o);
+    });
+    var newest = rows.length ? rows[0].at : 0;
+    if(!first && newest > lastSeen) toast("🔔 Yeni sipariş: " + rows[0].cid + " → " + rows[0].product);
+    lastSeen = Math.max(lastSeen, newest);
+  }catch(e){}
+}
+
+$("pbtn").onclick = async function(){
+  PIN = $("pin").value; $("pin").value = "";
+  try{
+    await api("/api/orders", "GET", null, {"x-pin": PIN});
+    $("owner").hidden = false;
+    await loadOrders(true);
+    clearInterval(timer); timer = setInterval(function(){ loadOrders(false); }, 15000);
+  }catch(e){ toast("Kod yanlış"); }
+};
+
+render(); loadListings(); setInterval(loadListings, 30000);
+</script>
+</body>
+</html>
