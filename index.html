@@ -202,7 +202,7 @@ $("pbtn").onclick = async function(){
     $("owner").hidden = false;
     await loadOrders(true);
     clearInterval(timer); timer = setInterval(function(){ loadOrders(false); }, 15000);
-  }catch(e){ toast("Kod yanlış"); }
+  }catch(e){ toast(e.message === "Kod yanlış" ? "Kod yanlış" : "Sunucu hatası: " + e.message); }
 };
 
 render(); loadListings(); setInterval(loadListings, 30000);
